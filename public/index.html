@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Messenger</title>
+    <link rel="stylesheet" href="style.css">
+    <script src="/socket.io/socket.io.js"></script>
+</head>
+
+<body>
+    <!-- <nav>
+        <div class="navItem"></div>
+        <div class="navItem"></div>
+        <div class="navItem"></div>
+    </nav> -->
+    <div class="chatWrap">
+        <div id="chat"></div>
+        <div class="inputWrap">
+            <form id="myForm">
+                <input type="text" id="messageInput" placeholder="Write Your Message...">
+                <button type="submit" accesskey="Enter" id="sendBtn" alt="Enter"></button>
+            </form>
+            <!-- <a href="#">+</a>
+            <a href="#">DeepSearch</a>
+            <a href="#">Notes</a> -->
+            <!-- <img src="/arrow-up.svg" alt="" width="20px" height="20px"> -->
+        </div>
+    </div>
+
+    <script src="script.js"></script>
+    <script>
+        // Инициализация Supabase
+        const supabaseUrl = 'https://detkjojdtwfsugdkaqny.supabase.co'; // ← замени на свой!
+        const supabaseAnonKey = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImRldGtqb2pkdHdmc3VnZGthcW55Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzEyNTE2MjEsImV4cCI6MjA4NjgyNzYyMX0.rsk56lPqIlZI7yByeF0ygRSSK2cTt5IKS_FAFfeX0kI'; // ← замени на свой!
+        const supabase = supabase.createClient(supabaseUrl, supabaseAnonKey);
+
+        let currentUser = null;
+        let isRegisterMode = false;
+
+        async function handleAuth() {
+            const email = document.getElementById('email').value;
+            const password = document.getElementById('password').value;
+
+            if (!email || !password) return alert('Заполните все поля');
+
+            let res;
+            if (isRegisterMode) {
+                res = await supabase.auth.signUp({ email, password });
+            } else {
+                res = await supabase.auth.signInWithPassword({ email, password });
+            }
+
+            if (res.error) {
+                alert('Ошибка: ' + res.error.message);
+            } else {
+                currentUser = res.data.user;
+                showChat();
+                loadMessages();
+                subscribeToRealtime();
+            }
+        }
+
+        function toggleForm() {
+            isRegisterMode = !isRegisterMode;
+            document.getElementById('formTitle').textContent = isRegisterMode ? 'Регистрация' : 'Вход';
+        }
+
+        function showChat() {
+            document.getElementById('auth').style.display = 'none';
+            document.getElementById('chatUI').style.display = 'block';
+        }
+
+        async function loadMessages() {
+            const { data, error } = await supabase
+                .from('messages')
+                .select('*, users:user_id(email)')
+                .order('created_at', { ascending: true });
+
+            if (error) console.error(error);
+            else {
+                const chat = document.getElementById('chat');
+                chat.innerHTML = '';
+                data.forEach(renderMessage);
+                chat.scrollTop = chat.scrollHeight;
+            }
+        }
+
+        function subscribeToRealtime() {
+            supabase
+                .channel('public:messages')
+                .on(
+                    'postgres_changes',
+                    { event: 'INSERT', schema: 'public', table: 'messages' },
+                    payload => renderMessage(payload.new)
+                )
+                .subscribe();
+        }
+
+        function renderMessage(msg) {
+            const el = document.createElement('div');
+            el.className = msg.user_id === currentUser.id ? 'message own' : 'message other';
+
+            const time = new Date(msg.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+            el.innerHTML = `
+      <strong>${msg.users?.email || 'Аноним'}</strong> (${time})<br>
+      ${escapeHtml(msg.text)}
+    `;
+            document.getElementById('chat').appendChild(el);
+            el.scrollIntoView();
+        }
+
+        async function sendMessage() {
+            const input = document.getElementById('messageInput');
+            const text = input.value.trim();
+            if (!text) return;
+
+            const { error } = await supabase
+                .from('messages')
+                .insert({ user_id: currentUser.id, text });
+
+            if (error) alert('Ошибка отправки');
+            else input.value = '';
+        }
+
+        async function logout() {
+            await supabase.auth.signOut();
+            currentUser = null;
+            document.getElementById('chatUI').style.display = 'none';
+            document.getElementById('auth').style.display = 'block';
+        }
+
+        function escapeHtml(unsafe) {
+            if (typeof unsafe !== 'string') return '';
+            return unsafe
+                .replace(/&/g, "&amp;")
+                .replace(/</g, "&lt;")
+                .replace(/>/g, "&gt;")
+                .replace(/"/g, "&quot;")
+                .replace(/'/g, "&#039;");
+        }
+
+        // Проверка, не залогинен ли уже пользователь
+        supabase.auth.getSession().then(({ data }) => {
+            if (data.session) {
+                currentUser = data.session.user;
+                showChat();
+                loadMessages();
+                subscribeToRealtime();
+            }
+        });
+    </script>
+</body>
+
+</html>
